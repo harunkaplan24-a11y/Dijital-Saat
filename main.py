@@ -636,6 +636,7 @@ class DigitalClock(QWidget):
             return
         if time.time() < self.speech_retry_after:
             return
+
         today = now.strftime("%Y-%m-%d")
         current = now.strftime("%H:%M")
         greetings = (
@@ -643,8 +644,13 @@ class DigitalClock(QWidget):
             ("evening", "evening_enabled", "evening_time", "last_evening_date", "İyi akşamlar patron"),
         )
         for kind, enabled_key, time_key, date_key, message in greetings:
+            scheduled_time = self.data.get(
+                time_key, "08:00" if kind == "morning" else "20:00"
+            )
+            # Speak only during the configured minute, never immediately on
+            # startup just because the configured time has already passed.
             if (self.data.get(enabled_key, True)
-                    and current >= self.data.get(time_key, "08:00" if kind == "morning" else "20:00")
+                    and current == scheduled_time
                     and self.data.get(date_key) != today):
                 self.start_speech(message, kind)
                 return
