@@ -665,22 +665,17 @@ class DigitalClock(QWidget):
             try:
                 datetime.strptime(scheduled_time, "%H:%M")
                 current_time = now.strftime("%H:%M")
-                opened_time = self.session_started_at.strftime("%H:%M")
             except (TypeError, ValueError):
                 continue
-            # Compare clock minutes, not full timestamps: opening the app
-            # during the configured minute must not silently disable it.
-            # A greeting that was already due before launch is not replayed.
-            # If another voice is playing, this remains due and is spoken
-            # on the next timer tick once the voice worker is free.
-            # Fire once when the configured minute is reached. If the app
-            # was launched after today's greeting time, do not play it late.
+            # Fire as soon as the configured time is reached. Do not compare
+            # against app launch time: that silently disabled greetings when
+            # Windows started the app after the scheduled time. If startup
+            # speech or another sound is playing, the next timer tick retries.
             if (self.data.get(enabled_key, True)
-                    and scheduled_time >= opened_time
                     and current_time >= scheduled_time
                     and self.data.get(date_key) != today):
-                if self.start_speech(message, kind):
-                    return
+                self.start_speech(message, kind)
+                return
 
     def check_alarms(self, now):
         minute_key = now.strftime("%Y-%m-%d %H:%M")
