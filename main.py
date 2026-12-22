@@ -656,17 +656,19 @@ class DigitalClock(QWidget):
                 time_key, "08:00" if kind == "morning" else "20:00"
             )
             try:
-                scheduled_at = datetime.strptime(
-                    today + " " + scheduled_time, "%Y-%m-%d %H:%M"
-                )
+                datetime.strptime(scheduled_time, "%H:%M")
+                current_time = now.strftime("%H:%M")
+                opened_time = self.session_started_at.strftime("%H:%M")
             except (TypeError, ValueError):
                 continue
-            # Do not replay a time that passed before the app was opened.
-            # If another greeting is still playing at the scheduled minute,
-            # speak as soon as the worker becomes free.
+            # Compare clock minutes, not full timestamps: opening the app
+            # during the configured minute must not silently disable it.
+            # A greeting that was already due before launch is not replayed.
+            # If another voice is playing, this remains due and is spoken
+            # on the next timer tick once the voice worker is free.
             if (self.data.get(enabled_key, True)
-                    and scheduled_at >= self.session_started_at
-                    and now >= scheduled_at
+                    and scheduled_time >= opened_time
+                    and current_time >= scheduled_time
                     and self.data.get(date_key) != today):
                 self.start_speech(message, kind)
                 return
