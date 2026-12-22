@@ -254,6 +254,11 @@ class SettingsDialog(QDialog):
             set_startup(self.startup.isChecked())
         except OSError as error:
             QMessageBox.warning(self, "Başlangıç ayarı", str(error))
+
+        # Applying settings must never close or hide the desktop clock.
+        self.owner.show()
+        self.owner.raise_()
+        self.owner.activateWindow()
         self.accept()
 
 
@@ -307,8 +312,11 @@ class DigitalClock(QWidget):
         self.time_label.setFont(QFont("Segoe UI", max(20, int(47 * scale)), QFont.Weight.Light))
         self.date_label.setFont(QFont("Segoe UI", max(10, int(14 * scale))))
         self.setStyleSheet(
-            "DigitalClock{background:rgba(17,25,39,220);"
-            "border:1px solid rgba(255,255,255,65);border-radius:17px;}"
+            "DigitalClock{"
+            "background-color:rgba(17,25,39,105);"
+            "border:2px solid rgba(255,255,255,190);"
+            "border-radius:16px;"
+            "}"
         )
 
     def persist(self):
