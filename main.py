@@ -630,7 +630,7 @@ class DigitalClock(QWidget):
         current = now.strftime("%H:%M")
         if self.data.get("morning_enabled", True):
             morning_time = self.data.get("morning_time", "08:00")
-            if current >= morning_time and now.hour < 12 and self.data.get("last_morning_date") != today:
+            if current >= morning_time and self.data.get("last_morning_date") != today:
                 self.start_speech("Günaydın patron", "morning")
                 return
         if self.data.get("evening_enabled", True):
