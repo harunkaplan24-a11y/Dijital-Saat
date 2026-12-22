@@ -335,7 +335,7 @@ class DigitalClock(QWidget):
 
         if self.data.get("evening_enabled", True):
             evening_time = self.data.get("evening_time", "17:55")
-            if current >= evening_time and self.data.get("last_evening_date") != today:
+            if current == evening_time and self.data.get("last_evening_date") != today:
                 self.data["last_evening_date"] = today
                 self.persist()
                 threading.Thread(target=speak_turkish, args=("İyi akşamlar patron",), daemon=True).start()
