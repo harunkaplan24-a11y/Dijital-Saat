@@ -32,7 +32,7 @@ jobs:
 
       - name: Build EXE
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --collect-all edge_tts --collect-all pygame --name DijitalDuvarSaati main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --collect-all edge_tts --collect-all aiohttp --collect-all certifi --collect-all pygame --name DijitalDuvarSaati main.py
 
       - name: Upload EXE
         uses: actions/upload-artifact@v4
