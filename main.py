@@ -121,16 +121,47 @@ def speak_turkish(message):
 
 
 def play_dingdong():
+    """Play a synthesized two-tone doorbell four times; never use Windows' cuckoo sound."""
     if sys.platform == "win32":
         try:
             import winsound
-            # Two descending notes for a clear doorbell-style ding-dong.
-            winsound.Beep(784, 420)
-            time.sleep(0.16)
-            winsound.Beep(587, 650)
+            import io
+            import math
+            import struct
+            import wave
+
+            sample_rate = 22050
+            audio = bytearray()
+
+            def add_tone(frequency, duration, volume=0.55):
+                count = int(sample_rate * duration)
+                for index in range(count):
+                    # Smooth fade at the end so each bell note sounds clean.
+                    fade = min(1.0, index / 180, (count - index) / 900)
+                    sample = int(32767 * volume * max(0.0, fade) *
+                                 math.sin(2.0 * math.pi * frequency * index / sample_rate))
+                    audio.extend(struct.pack("<h", sample))
+
+            # Four clear "ding-dong" pairs, with a short pause between each pair.
+            for repeat in range(4):
+                add_tone(880, 0.34)
+                add_tone(660, 0.48)
+                if repeat < 3:
+                    audio.extend(b"\\x00\\x00" * int(sample_rate * 0.32))
+
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(sample_rate)
+                wav.writeframes(bytes(audio))
+
+            winsound.PlaySound(buffer.getvalue(), winsound.SND_MEMORY)
             return
         except Exception:
             pass
+
+    # Non-Windows fallback: a simple application beep, not a cuckoo/chime sound.
     try:
         from PySide6.QtWidgets import QApplication
         QApplication.beep()
