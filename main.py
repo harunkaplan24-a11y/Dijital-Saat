@@ -433,6 +433,13 @@ class DigitalClock(QWidget):
     def __init__(self):
         super().__init__()
         self.data = load_settings()
+        # The previous release marked greetings as completed before speaking.
+        # Clear those stale flags once so the repaired speech can run today.
+        if self.data.get("speech_fix_version", 0) < 1:
+            self.data["last_morning_date"] = ""
+            self.data["last_evening_date"] = ""
+            self.data["speech_fix_version"] = 1
+            save_settings(self.data)
         self.reminder_windows = []
         self.fired = set()
         self.speech_worker = None
