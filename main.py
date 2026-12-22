@@ -328,7 +328,7 @@ class DigitalClock(QWidget):
 
     def resize_clock(self):
         scale = float(self.data.get("size", 1.0))
-        self.resize(int(310 * scale), int(112 * scale))
+        self.resize(int(390 * scale), int(132 * scale))
         self.time_label.setFont(QFont("Segoe UI", max(20, int(47 * scale)), QFont.Weight.Light))
         self.date_label.setFont(QFont("Segoe UI", max(10, int(14 * scale))))
         self.weather_label.setFont(QFont("Segoe UI", max(9, int(12 * scale))))
