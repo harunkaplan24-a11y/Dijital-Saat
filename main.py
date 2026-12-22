@@ -25,15 +25,18 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 def load_settings():
     defaults = {
         "size": 1.0, "alarms": [], "x": None, "y": None, "startup": True,
-        "morning_enabled": True, "morning_time": "08:00",
-        "evening_enabled": True, "evening_time": "17:55",
-        "last_morning_date": "", "last_evening_date": "",
+        "scheduled_speech_enabled": True, "scheduled_speech_time": "08:00",
+        "last_scheduled_speech_date": "",
         "background_color": "#111927", "background_image": ""
     }
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
         defaults.update(saved)
+        if "scheduled_speech_enabled" not in saved:
+            defaults["scheduled_speech_enabled"] = saved.get("morning_enabled", True)
+        if "scheduled_speech_time" not in saved:
+            defaults["scheduled_speech_time"] = saved.get("morning_time", "08:00")
     except (OSError, ValueError, TypeError):
         pass
     return defaults
@@ -334,27 +337,18 @@ class SettingsDialog(QDialog):
         self.startup.setChecked(owner.data.get("startup", True))
         layout.addWidget(self.startup)
 
-        layout.addWidget(QLabel("Sabah selamlaması"))
-        self.morning_enabled = QCheckBox("Bilgisayar sabah açıldığında 'Günaydın patron' desin")
-        self.morning_enabled.setChecked(owner.data.get("morning_enabled", True))
-        layout.addWidget(self.morning_enabled)
-        self.morning_time = QTimeEdit(QTime.fromString(owner.data.get("morning_time", "08:00"), "HH:mm"))
-        self.morning_time.setDisplayFormat("HH:mm")
-        morning_row = QHBoxLayout()
-        morning_row.addWidget(QLabel("Sabah saati"))
-        morning_row.addWidget(self.morning_time)
-        layout.addLayout(morning_row)
-
-        layout.addWidget(QLabel("Akşam selamlaması"))
-        self.evening_enabled = QCheckBox("Saatinde 'İyi akşamlar patron' desin")
-        self.evening_enabled.setChecked(owner.data.get("evening_enabled", True))
-        layout.addWidget(self.evening_enabled)
-        self.evening_time = QTimeEdit(QTime.fromString(owner.data.get("evening_time", "17:55"), "HH:mm"))
-        self.evening_time.setDisplayFormat("HH:mm")
-        evening_row = QHBoxLayout()
-        evening_row.addWidget(QLabel("Akşam saati"))
-        evening_row.addWidget(self.evening_time)
-        layout.addLayout(evening_row)
+        layout.addWidget(QLabel("Zamanlanmış konuşma"))
+        self.scheduled_speech_enabled = QCheckBox("Ayarladığım saatte konuşsun")
+        self.scheduled_speech_enabled.setChecked(owner.data.get("scheduled_speech_enabled", True))
+        layout.addWidget(self.scheduled_speech_enabled)
+        self.scheduled_speech_time = QTimeEdit(
+            QTime.fromString(owner.data.get("scheduled_speech_time", "08:00"), "HH:mm")
+        )
+        self.scheduled_speech_time.setDisplayFormat("HH:mm")
+        scheduled_row = QHBoxLayout()
+        scheduled_row.addWidget(QLabel("Konuşma saati"))
+        scheduled_row.addWidget(self.scheduled_speech_time)
+        layout.addLayout(scheduled_row)
 
         voice_row = QHBoxLayout()
         voice_description = QLabel("Türkçe kadın sesi: Emel (doğal ses)")
@@ -415,10 +409,8 @@ class SettingsDialog(QDialog):
     def apply(self):
         self.owner.data["size"] = self.slider.value() / 100
         self.owner.data["startup"] = self.startup.isChecked()
-        self.owner.data["morning_enabled"] = self.morning_enabled.isChecked()
-        self.owner.data["morning_time"] = self.morning_time.time().toString("HH:mm")
-        self.owner.data["evening_enabled"] = self.evening_enabled.isChecked()
-        self.owner.data["evening_time"] = self.evening_time.time().toString("HH:mm")
+        self.owner.data["scheduled_speech_enabled"] = self.scheduled_speech_enabled.isChecked()
+        self.owner.data["scheduled_speech_time"] = self.scheduled_speech_time.time().toString("HH:mm")
         self.owner.resize_clock()
         self.owner.update()
         self.owner.persist()
@@ -435,13 +427,11 @@ class DigitalClock(QWidget):
     def __init__(self):
         super().__init__()
         self.data = load_settings()
-        # The previous release marked greetings as completed before speaking.
-        # Clear those stale flags once so the repaired speech can run today.
-        if self.data.get("speech_fix_version", 0) < 1:
-            self.data["last_morning_date"] = ""
-            self.data["last_evening_date"] = ""
-            self.data["speech_fix_version"] = 1
-            save_settings(self.data)
+        self.data.pop("last_morning_date", None)
+        self.data.pop("last_evening_date", None)
+        self.data.setdefault("last_scheduled_speech_date", "")
+        self.startup_greeting_pending = True
+        save_settings(self.data)
         self.reminder_windows = []
         self.fired = set()
         self.speech_worker = None
@@ -492,6 +482,12 @@ class DigitalClock(QWidget):
         self.update_clock()
         self.fetch_weather()
         self.show()
+        QTimer.singleShot(500, self.startup_greeting)
+
+    def startup_greeting(self):
+        if self.startup_greeting_pending:
+            self.startup_greeting_pending = False
+            self.start_speech("Merhaba patron", "startup")
 
     def move_to_corner(self):
         area = QApplication.primaryScreen().availableGeometry()
@@ -607,12 +603,8 @@ class DigitalClock(QWidget):
         self.speech_worker.start()
 
     def handle_speech_result(self, message, success, greeting_kind):
-        if success and greeting_kind:
-            today = datetime.now().strftime("%Y-%m-%d")
-            if greeting_kind == "morning":
-                self.data["last_morning_date"] = today
-            elif greeting_kind == "evening":
-                self.data["last_evening_date"] = today
+        if success and greeting_kind == "scheduled":
+            self.data["last_scheduled_speech_date"] = datetime.now().strftime("%Y-%m-%d")
             self.persist()
         elif not success:
             self.speech_retry_after = time.time() + 60
@@ -622,21 +614,19 @@ class DigitalClock(QWidget):
             self.settings_dialog.speech_status.setText("Konuşma çalışıyor.")
 
     def check_greetings(self, now):
+        if self.startup_greeting_pending:
+            return
         if self.speech_worker is not None and self.speech_worker.isRunning():
             return
         if time.time() < self.speech_retry_after:
             return
+        if not self.data.get("scheduled_speech_enabled", True):
+            return
         today = now.strftime("%Y-%m-%d")
         current = now.strftime("%H:%M")
-        if self.data.get("morning_enabled", True):
-            morning_time = self.data.get("morning_time", "08:00")
-            if current >= morning_time and self.data.get("last_morning_date") != today:
-                self.start_speech("Günaydın patron", "morning")
-                return
-        if self.data.get("evening_enabled", True):
-            evening_time = self.data.get("evening_time", "17:55")
-            if current >= evening_time and self.data.get("last_evening_date") != today:
-                self.start_speech("İyi akşamlar patron", "evening")
+        scheduled_time = self.data.get("scheduled_speech_time", "08:00")
+        if current >= scheduled_time and self.data.get("last_scheduled_speech_date") != today:
+            self.start_speech("Merhaba patron", "scheduled")
 
     def check_alarms(self, now):
         minute_key = now.strftime("%Y-%m-%d %H:%M")
