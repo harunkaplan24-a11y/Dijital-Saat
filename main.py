@@ -276,6 +276,16 @@ class DigitalClock(QWidget):
             Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setObjectName("clockWindow")
+        self.setStyleSheet(
+            "#clockWindow {"
+            "background-color: rgba(17,25,39,190);"
+            "border: 2px solid rgba(255,255,255,230);"
+            "border-radius: 16px;"
+            "}"
+        )
+        self.settings_dialog = None
+        self.alarm_dialog = None
         self.time_label = QLabel()
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.time_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -311,13 +321,8 @@ class DigitalClock(QWidget):
         self.resize(int(310 * scale), int(112 * scale))
         self.time_label.setFont(QFont("Segoe UI", max(20, int(47 * scale)), QFont.Weight.Light))
         self.date_label.setFont(QFont("Segoe UI", max(10, int(14 * scale))))
-        self.setStyleSheet(
-            "DigitalClock{"
-            "background-color:rgba(17,25,39,105);"
-            "border:2px solid rgba(255,255,255,190);"
-            "border-radius:16px;"
-            "}"
-        )
+        # The frame is styled on the named top-level window in __init__.
+        # Keep this method limited to sizing so resizing cannot erase the frame.
 
     def persist(self):
         self.data["x"] = self.x()
@@ -376,14 +381,35 @@ class DigitalClock(QWidget):
         chosen = menu.exec(global_position)
 
         if chosen == settings:
-            SettingsDialog(self).exec()
+            self.open_settings()
         elif chosen == alarms:
-            AlarmDialog(self).exec()
+            self.open_alarms()
         elif chosen == corner:
             self.move_to_corner()
             self.persist()
         elif chosen == exit_action:
             self.close_app()
+
+    def open_settings(self):
+        # Modeless dialog: closing settings must never close the desktop clock.
+        if self.settings_dialog is None:
+            self.settings_dialog = SettingsDialog(self)
+            self.settings_dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            self.settings_dialog.destroyed.connect(lambda: setattr(self, "settings_dialog", None))
+        self.settings_dialog.show()
+        self.settings_dialog.raise_()
+        self.settings_dialog.activateWindow()
+
+    def open_alarms(self):
+        # Modeless dialog: alarm management is independent from the clock window.
+        if self.alarm_dialog is None:
+            self.alarm_dialog = AlarmDialog(self)
+            self.alarm_dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            self.alarm_dialog.destroyed.connect(lambda: setattr(self, "alarm_dialog", None))
+        self.alarm_dialog.refresh()
+        self.alarm_dialog.show()
+        self.alarm_dialog.raise_()
+        self.alarm_dialog.activateWindow()
 
     def close_app(self):
         """Stop the clock and terminate the application cleanly."""
