@@ -262,6 +262,7 @@ class DigitalClock(QWidget):
         super().__init__()
         self.data = load_settings()
         self.reminder_windows = []
+        self.fired = set()
         self.drag_position = None
         self.setWindowTitle("Dijital Duvar Saati")
         self.setWindowFlags(
