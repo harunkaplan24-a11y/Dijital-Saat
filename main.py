@@ -5,7 +5,7 @@ import time
 import threading
 from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QTime, QDate
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout, QMenu, QDialog,
     QSlider, QPushButton, QTimeEdit, QDateEdit, QLineEdit,
@@ -273,8 +273,10 @@ class DigitalClock(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.time_label = QLabel()
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.time_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.date_label = QLabel()
         self.date_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.date_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.time_label.setStyleSheet("color:#ffffff;border:0;")
         self.date_label.setStyleSheet("color:#dce8f5;border:0;")
         layout = QVBoxLayout(self)
@@ -282,6 +284,9 @@ class DigitalClock(QWidget):
         layout.addWidget(self.time_label)
         layout.addWidget(self.date_label)
         self.resize_clock()
+        self.quit_shortcut = QShortcut(QKeySequence("Ctrl+Alt+Q"), self)
+        self.quit_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.quit_shortcut.activated.connect(self.close_app)
         if self.data.get("x") is not None and self.data.get("y") is not None:
             self.move(int(self.data["x"]), int(self.data["y"]))
         else:
@@ -370,9 +375,17 @@ class DigitalClock(QWidget):
             self.move_to_corner()
             self.persist()
         elif chosen == exit_action:
-            self.persist()
-            self.timer.stop()
-            QApplication.quit()
+            self.close_app()
+
+    def close_app(self):
+        """Stop the clock and terminate the application cleanly."""
+        self.persist()
+        self.timer.stop()
+        self.hide()
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def contextMenuEvent(self, event):
         self.show_clock_menu(event.globalPos())
@@ -400,9 +413,7 @@ class DigitalClock(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
-            self.persist()
-            self.timer.stop()
-            QApplication.quit()
+            self.close_app()
         else:
             super().keyPressEvent(event)
 
