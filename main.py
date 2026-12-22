@@ -64,29 +64,60 @@ def set_startup(enabled):
 
 
 def speak_turkish(message):
-    """Speak a Turkish greeting using the speech voice installed in Windows."""
+    """Speak reliably on Windows by initializing COM in the worker thread."""
+    com_initialized = False
+    engine = None
     try:
+        if sys.platform == "win32":
+            try:
+                import pythoncom
+                pythoncom.CoInitialize()
+                com_initialized = True
+            except ImportError:
+                pass
+
         import pyttsx3
         engine = pyttsx3.init("sapi5" if sys.platform == "win32" else None)
-        # Speak more slowly for clearer Turkish; prefer the installed male Turkish voice.
         engine.setProperty("rate", 132)
         engine.setProperty("volume", 1.0)
-        voices = engine.getProperty("voices")
+
+        voices = engine.getProperty("voices") or []
         turkish = []
         for voice in voices:
+            languages = getattr(voice, "languages", []) or []
             identity = (str(voice.id) + " " + str(voice.name) + " " +
-                        " ".join(str(x) for x in getattr(voice, "languages", []))).lower()
-            if any(tag in identity for tag in ("turkish", "tr-tr", "tolga", "tr_tr")):
+                        " ".join(str(x) for x in languages)).lower()
+            if any(tag in identity for tag in ("turkish", "tr-tr", "tolga", "tr_tr", "041f")):
                 turkish.append(voice)
+
         if turkish:
-            male = next((v for v in turkish if any(tag in (str(v.id) + " " + str(v.name)).lower()
-                         for tag in ("tolga", "male", "erkek"))), turkish[0])
+            male = next((v for v in turkish
+                         if any(tag in (str(v.id) + " " + str(v.name)).lower()
+                                for tag in ("tolga", "male", "erkek"))), turkish[0])
             engine.setProperty("voice", male.id)
+
         engine.say(message)
         engine.runAndWait()
-        engine.stop()
-    except Exception:
-        pass
+    except Exception as error:
+        # Keep a diagnostic in the user's app-data folder instead of silently losing speech.
+        try:
+            os.makedirs(APP_DIR, exist_ok=True)
+            with open(os.path.join(APP_DIR, "speech-error.log"), "a", encoding="utf-8") as log:
+                log.write("{}: {}\\n".format(datetime.now().isoformat(), error))
+        except Exception:
+            pass
+    finally:
+        if engine is not None:
+            try:
+                engine.stop()
+            except Exception:
+                pass
+        if com_initialized:
+            try:
+                import pythoncom
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
 
 
 def play_dingdong():
