@@ -65,55 +65,55 @@ def set_startup(enabled):
 
 
 def speak_turkish(message):
-    """Speak with Windows SAPI on a dedicated COM-initialized thread."""
-    com_initialized = False
-    engine = None
+    """Use Microsoft's natural neural Turkish female voice (Emel)."""
+    audio_path = os.path.join(APP_DIR, "speech-output.mp3")
     try:
-        if sys.platform == "win32":
-            import pythoncom
-            pythoncom.CoInitialize()
-            com_initialized = True
-        import pyttsx3
-        engine = pyttsx3.init("sapi5" if sys.platform == "win32" else None)
-        engine.setProperty("rate", 132)
-        engine.setProperty("volume", 1.0)
-        voices = engine.getProperty("voices") or []
-        turkish = []
-        for voice in voices:
-            languages = getattr(voice, "languages", []) or []
-            identity = (str(voice.id) + " " + str(voice.name) + " " +
-                        " ".join(str(x) for x in languages)).lower()
-            if any(tag in identity for tag in ("turkish", "tr-tr", "tolga", "tr_tr", "041f")):
-                turkish.append(voice)
-        selected = turkish[0] if turkish else (voices[0] if voices else None)
-        if selected is not None:
-            male = next((v for v in turkish
-                         if any(tag in (str(v.id) + " " + str(v.name)).lower()
-                                for tag in ("tolga", "male", "erkek"))), selected)
-            engine.setProperty("voice", male.id)
-        engine.say(message)
-        engine.runAndWait()
+        import asyncio
+        import edge_tts
+        import pygame
+
+        async def synthesize():
+            communicator = edge_tts.Communicate(
+                text=message,
+                voice="tr-TR-EmelNeural",
+                rate="-8%",
+                volume="+0%"
+            )
+            await asyncio.wait_for(communicator.save(audio_path), timeout=40)
+
+        os.makedirs(APP_DIR, exist_ok=True)
+        asyncio.run(synthesize())
+
+        # Play the generated MP3 on the speech worker thread.
+        pygame.mixer.init()
+        pygame.mixer.music.load(audio_path)
+        pygame.mixer.music.play()
+        while pygame.mixer.music.get_busy():
+            time.sleep(0.1)
+        pygame.mixer.music.stop()
+        pygame.mixer.quit()
         return True
     except Exception as error:
         try:
+            import pygame
+            if pygame.mixer.get_init():
+                pygame.mixer.music.stop()
+                pygame.mixer.quit()
+        except Exception:
+            pass
+        try:
             os.makedirs(APP_DIR, exist_ok=True)
             with open(os.path.join(APP_DIR, "speech-error.log"), "a", encoding="utf-8") as log:
-                log.write("{}: {}\\n".format(datetime.now().isoformat(), error))
+                log.write("{}: {}\\n".format(datetime.now().isoformat(), repr(error)))
         except Exception:
             pass
         return False
     finally:
-        if engine is not None:
-            try:
-                engine.stop()
-            except Exception:
-                pass
-        if com_initialized:
-            try:
-                import pythoncom
-                pythoncom.CoUninitialize()
-            except Exception:
-                pass
+        try:
+            if os.path.exists(audio_path):
+                os.remove(audio_path)
+        except OSError:
+            pass
 
 
 class SpeechWorker(QThread):
@@ -357,6 +357,8 @@ class SettingsDialog(QDialog):
         layout.addLayout(evening_row)
 
         voice_row = QHBoxLayout()
+        voice_description = QLabel("Türkçe kadın sesi: Emel (doğal ses)")
+        layout.addWidget(voice_description)
         test_voice = QPushButton("Konuşma sesini dene")
         self.speech_status = QLabel("")
         test_voice.clicked.connect(self.test_speech)
