@@ -499,6 +499,13 @@ class DigitalClock(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_clock)
         self.timer.start(500)
+        # Run greeting scheduling independently from clock/weather refresh.
+        self.greeting_timer = QTimer(self)
+        self.greeting_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.greeting_timer.timeout.connect(
+            lambda: self.check_greetings(datetime.now())
+        )
+        self.greeting_timer.start(1000)
         self.weather_worker = None
         self.weather_timer = QTimer(self)
         self.weather_timer.timeout.connect(self.fetch_weather)
@@ -617,14 +624,14 @@ class DigitalClock(QWidget):
         self.date_label.setText("{}  •  {} {} {}".format(
             weekdays[now.weekday()], now.day, months[now.month - 1], now.year))
         self.check_alarms(now)
-        self.check_greetings(now)
 
     def start_speech(self, message, greeting_kind=""):
         if self.speech_worker is not None and self.speech_worker.isRunning():
-            return
+            return False
         self.speech_worker = SpeechWorker(message, greeting_kind, self)
         self.speech_worker.finished_result.connect(self.handle_speech_result)
         self.speech_worker.start()
+        return True
 
     def handle_speech_result(self, message, success, greeting_kind):
         if success and greeting_kind in ("morning", "evening"):
@@ -666,12 +673,14 @@ class DigitalClock(QWidget):
             # A greeting that was already due before launch is not replayed.
             # If another voice is playing, this remains due and is spoken
             # on the next timer tick once the voice worker is free.
+            # Fire once when the configured minute is reached. If the app
+            # was launched after today's greeting time, do not play it late.
             if (self.data.get(enabled_key, True)
                     and scheduled_time >= opened_time
                     and current_time >= scheduled_time
                     and self.data.get(date_key) != today):
-                self.start_speech(message, kind)
-                return
+                if self.start_speech(message, kind):
+                    return
 
     def check_alarms(self, now):
         minute_key = now.strftime("%Y-%m-%d %H:%M")
