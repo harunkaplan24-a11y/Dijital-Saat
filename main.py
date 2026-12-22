@@ -5,12 +5,12 @@ import time
 import threading
 from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QTime, QDate, QUrl, QThread, Signal
-from PySide6.QtGui import QFont, QShortcut, QKeySequence, QPainter, QColor, QPen, QBrush
+from PySide6.QtGui import QFont, QShortcut, QKeySequence, QPainter, QColor, QPen, QBrush, QPixmap, QPainterPath
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout, QMenu, QDialog,
     QSlider, QPushButton, QTimeEdit, QDateEdit, QLineEdit,
-    QListWidget, QMessageBox, QCheckBox, QHBoxLayout
+    QListWidget, QMessageBox, QCheckBox, QHBoxLayout, QFileDialog, QColorDialog
 )
 
 if sys.platform == "win32":
@@ -27,7 +27,8 @@ def load_settings():
         "size": 1.0, "alarms": [], "x": None, "y": None, "startup": True,
         "morning_enabled": True, "morning_time": "08:00",
         "evening_enabled": True, "evening_time": "17:55",
-        "last_morning_date": "", "last_evening_date": ""
+        "last_morning_date": "", "last_evening_date": "",
+        "background_color": "#111927", "background_image": ""
     }
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
@@ -64,23 +65,18 @@ def set_startup(enabled):
 
 
 def speak_turkish(message):
-    """Speak reliably on Windows by initializing COM in the worker thread."""
+    """Speak with Windows SAPI on a dedicated COM-initialized thread."""
     com_initialized = False
     engine = None
     try:
         if sys.platform == "win32":
-            try:
-                import pythoncom
-                pythoncom.CoInitialize()
-                com_initialized = True
-            except ImportError:
-                pass
-
+            import pythoncom
+            pythoncom.CoInitialize()
+            com_initialized = True
         import pyttsx3
         engine = pyttsx3.init("sapi5" if sys.platform == "win32" else None)
         engine.setProperty("rate", 132)
         engine.setProperty("volume", 1.0)
-
         voices = engine.getProperty("voices") or []
         turkish = []
         for voice in voices:
@@ -89,23 +85,23 @@ def speak_turkish(message):
                         " ".join(str(x) for x in languages)).lower()
             if any(tag in identity for tag in ("turkish", "tr-tr", "tolga", "tr_tr", "041f")):
                 turkish.append(voice)
-
-        if turkish:
+        selected = turkish[0] if turkish else (voices[0] if voices else None)
+        if selected is not None:
             male = next((v for v in turkish
                          if any(tag in (str(v.id) + " " + str(v.name)).lower()
-                                for tag in ("tolga", "male", "erkek"))), turkish[0])
+                                for tag in ("tolga", "male", "erkek"))), selected)
             engine.setProperty("voice", male.id)
-
         engine.say(message)
         engine.runAndWait()
+        return True
     except Exception as error:
-        # Keep a diagnostic in the user's app-data folder instead of silently losing speech.
         try:
             os.makedirs(APP_DIR, exist_ok=True)
             with open(os.path.join(APP_DIR, "speech-error.log"), "a", encoding="utf-8") as log:
                 log.write("{}: {}\\n".format(datetime.now().isoformat(), error))
         except Exception:
             pass
+        return False
     finally:
         if engine is not None:
             try:
@@ -118,6 +114,18 @@ def speak_turkish(message):
                 pythoncom.CoUninitialize()
             except Exception:
                 pass
+
+
+class SpeechWorker(QThread):
+    finished_result = Signal(str, bool, str)
+
+    def __init__(self, message, greeting_kind="", parent=None):
+        super().__init__(parent)
+        self.message = message
+        self.greeting_kind = greeting_kind
+
+    def run(self):
+        self.finished_result.emit(self.message, speak_turkish(self.message), self.greeting_kind)
 
 
 def play_dingdong():
@@ -303,6 +311,25 @@ class SettingsDialog(QDialog):
         self.slider.setRange(70, 180)
         self.slider.setValue(int(owner.data.get("size", 1.0) * 100))
         layout.addWidget(self.slider)
+
+        layout.addWidget(QLabel("Saat arka planı"))
+        background_row = QHBoxLayout()
+        choose_color = QPushButton("Renk seç")
+        choose_photo = QPushButton("Fotoğraf seç")
+        clear_photo = QPushButton("Fotoğrafı kaldır")
+        choose_color.clicked.connect(self.choose_background_color)
+        choose_photo.clicked.connect(self.choose_background_photo)
+        clear_photo.clicked.connect(self.clear_background_photo)
+        background_row.addWidget(choose_color)
+        background_row.addWidget(choose_photo)
+        background_row.addWidget(clear_photo)
+        layout.addLayout(background_row)
+        self.background_status = QLabel(
+            "Fotoğraf seçilmedi" if not owner.data.get("background_image")
+            else os.path.basename(owner.data.get("background_image", ""))
+        )
+        layout.addWidget(self.background_status)
+
         self.startup = QCheckBox("Windows açıldığında otomatik başlat")
         self.startup.setChecked(owner.data.get("startup", True))
         layout.addWidget(self.startup)
@@ -329,9 +356,59 @@ class SettingsDialog(QDialog):
         evening_row.addWidget(self.evening_time)
         layout.addLayout(evening_row)
 
+        voice_row = QHBoxLayout()
+        test_voice = QPushButton("Konuşma sesini dene")
+        self.speech_status = QLabel("")
+        test_voice.clicked.connect(self.test_speech)
+        voice_row.addWidget(test_voice)
+        voice_row.addWidget(self.speech_status)
+        layout.addLayout(voice_row)
+
         save = QPushButton("Uygula")
         save.clicked.connect(self.apply)
         layout.addWidget(save)
+
+    def choose_background_color(self):
+        color = QColorDialog.getColor(
+            QColor(self.owner.data.get("background_color", "#111927")),
+            self, "Saat arka plan rengini seç"
+        )
+        if color.isValid():
+            self.owner.data["background_color"] = color.name()
+            self.owner.data["background_image"] = ""
+            self.background_status.setText("Renk: " + color.name())
+            self.owner.update()
+
+    def choose_background_photo(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Saat arka plan fotoğrafını seç", "",
+            "Görseller (*.png *.jpg *.jpeg *.bmp *.webp)"
+        )
+        if not path:
+            return
+        try:
+            import shutil
+            os.makedirs(APP_DIR, exist_ok=True)
+            extension = os.path.splitext(path)[1].lower() or ".jpg"
+            saved_path = os.path.join(APP_DIR, "clock-background" + extension)
+            if os.path.abspath(path) != os.path.abspath(saved_path):
+                shutil.copy2(path, saved_path)
+            if QPixmap(saved_path).isNull():
+                raise ValueError("Seçilen görsel açılamadı.")
+            self.owner.data["background_image"] = saved_path
+            self.background_status.setText(os.path.basename(saved_path))
+            self.owner.update()
+        except Exception as error:
+            QMessageBox.warning(self, "Fotoğraf yüklenemedi", str(error))
+
+    def clear_background_photo(self):
+        self.owner.data["background_image"] = ""
+        self.background_status.setText("Fotoğraf kaldırıldı")
+        self.owner.update()
+
+    def test_speech(self):
+        self.speech_status.setText("Ses deneniyor…")
+        self.owner.start_speech("Merhaba patron, konuşma sistemi çalışıyor.", "")
 
     def apply(self):
         self.owner.data["size"] = self.slider.value() / 100
@@ -341,6 +418,7 @@ class SettingsDialog(QDialog):
         self.owner.data["evening_enabled"] = self.evening_enabled.isChecked()
         self.owner.data["evening_time"] = self.evening_time.time().toString("HH:mm")
         self.owner.resize_clock()
+        self.owner.update()
         self.owner.persist()
         try:
             set_startup(self.startup.isChecked())
@@ -357,6 +435,8 @@ class DigitalClock(QWidget):
         self.data = load_settings()
         self.reminder_windows = []
         self.fired = set()
+        self.speech_worker = None
+        self.speech_retry_after = 0
         self.drag_position = None
         self.setWindowTitle("Dijital Duvar Saati")
         self.setWindowFlags(
@@ -418,12 +498,39 @@ class DigitalClock(QWidget):
         # Keep this method limited to sizing so resizing cannot erase the frame.
 
     def paintEvent(self, event):
-        # Draw the translucent panel and its border directly, independent of QSS.
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         panel = self.rect().adjusted(2, 2, -2, -2)
+        path = QPainterPath()
+        path.addRoundedRect(panel, 16, 16)
+        painter.setClipPath(path)
+
+        image_path = self.data.get("background_image", "")
+        pixmap = QPixmap(image_path) if image_path and os.path.isfile(image_path) else QPixmap()
+        if not pixmap.isNull():
+            scaled = pixmap.scaled(
+                self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            source = scaled.rect()
+            if scaled.width() > self.width():
+                crop = (scaled.width() - self.width()) // 2
+                source.setLeft(crop)
+                source.setRight(crop + self.width() - 1)
+            if scaled.height() > self.height():
+                crop = (scaled.height() - self.height()) // 2
+                source.setTop(crop)
+                source.setBottom(crop + self.height() - 1)
+            painter.drawPixmap(panel, scaled, source)
+            painter.fillPath(path, QColor(0, 0, 0, 65))
+        else:
+            background = QColor(self.data.get("background_color", "#111927"))
+            background.setAlpha(220)
+            painter.fillPath(path, background)
+
+        painter.setClipping(False)
         painter.setPen(QPen(QColor(255, 255, 255, 245), 3))
-        painter.setBrush(QBrush(QColor(17, 25, 39, 185)))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(panel, 16, 16)
         painter.end()
 
@@ -483,23 +590,44 @@ class DigitalClock(QWidget):
         self.check_alarms(now)
         self.check_greetings(now)
 
+    def start_speech(self, message, greeting_kind=""):
+        if self.speech_worker is not None and self.speech_worker.isRunning():
+            return
+        self.speech_worker = SpeechWorker(message, greeting_kind, self)
+        self.speech_worker.finished_result.connect(self.handle_speech_result)
+        self.speech_worker.start()
+
+    def handle_speech_result(self, message, success, greeting_kind):
+        if success and greeting_kind:
+            today = datetime.now().strftime("%Y-%m-%d")
+            if greeting_kind == "morning":
+                self.data["last_morning_date"] = today
+            elif greeting_kind == "evening":
+                self.data["last_evening_date"] = today
+            self.persist()
+        elif not success:
+            self.speech_retry_after = time.time() + 60
+            if self.settings_dialog is not None:
+                self.settings_dialog.speech_status.setText("Ses hatası: speech-error.log dosyasını kontrol edin.")
+        elif self.settings_dialog is not None:
+            self.settings_dialog.speech_status.setText("Konuşma çalışıyor.")
+
     def check_greetings(self, now):
+        if self.speech_worker is not None and self.speech_worker.isRunning():
+            return
+        if time.time() < self.speech_retry_after:
+            return
         today = now.strftime("%Y-%m-%d")
         current = now.strftime("%H:%M")
-        # On startup after the morning time, greet immediately; never greet after noon.
         if self.data.get("morning_enabled", True):
             morning_time = self.data.get("morning_time", "08:00")
             if current >= morning_time and now.hour < 12 and self.data.get("last_morning_date") != today:
-                self.data["last_morning_date"] = today
-                self.persist()
-                threading.Thread(target=speak_turkish, args=("Günaydın patron",), daemon=True).start()
-
+                self.start_speech("Günaydın patron", "morning")
+                return
         if self.data.get("evening_enabled", True):
             evening_time = self.data.get("evening_time", "17:55")
-            if current == evening_time and self.data.get("last_evening_date") != today:
-                self.data["last_evening_date"] = today
-                self.persist()
-                threading.Thread(target=speak_turkish, args=("İyi akşamlar patron",), daemon=True).start()
+            if current >= evening_time and self.data.get("last_evening_date") != today:
+                self.start_speech("İyi akşamlar patron", "evening")
 
     def check_alarms(self, now):
         minute_key = now.strftime("%Y-%m-%d %H:%M")
