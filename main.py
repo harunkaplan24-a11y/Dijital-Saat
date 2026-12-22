@@ -431,13 +431,24 @@ class SettingsDialog(QDialog):
     def apply(self):
         self.owner.data["size"] = self.slider.value() / 100
         self.owner.data["startup"] = self.startup.isChecked()
+
+        # Changing a greeting time must make it eligible again today.
+        new_morning_time = self.morning_time.time().toString("HH:mm")
+        new_evening_time = self.evening_time.time().toString("HH:mm")
+        if self.owner.data.get("morning_time") != new_morning_time:
+            self.owner.data["last_morning_date"] = ""
+        if self.owner.data.get("evening_time") != new_evening_time:
+            self.owner.data["last_evening_date"] = ""
+
         self.owner.data["morning_enabled"] = self.morning_enabled.isChecked()
-        self.owner.data["morning_time"] = self.morning_time.time().toString("HH:mm")
+        self.owner.data["morning_time"] = new_morning_time
         self.owner.data["evening_enabled"] = self.evening_enabled.isChecked()
-        self.owner.data["evening_time"] = self.evening_time.time().toString("HH:mm")
+        self.owner.data["evening_time"] = new_evening_time
         self.owner.resize_clock()
         self.owner.update()
         self.owner.persist()
+        # Recheck immediately after applying instead of waiting for the next tick.
+        QTimer.singleShot(0, lambda: self.owner.check_greetings(datetime.now()))
         try:
             set_startup(self.startup.isChecked())
         except OSError as error:
