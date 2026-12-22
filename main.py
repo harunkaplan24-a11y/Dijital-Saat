@@ -4,7 +4,7 @@ import json
 import time
 import threading
 from datetime import datetime
-from PySide6.QtCore import Qt, QTimer, QTime, QDate, QUrl
+from PySide6.QtCore import Qt, QTimer, QTime, QDate, QUrl, QThread, Signal
 from PySide6.QtGui import QFont, QShortcut, QKeySequence, QPainter, QColor, QPen, QBrush
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
@@ -105,6 +105,28 @@ def play_dingdong():
         QApplication.beep()
     except Exception:
         pass
+
+
+class WeatherWorker(QThread):
+    finished_data = Signal(object)
+
+    def run(self):
+        """Get current weather without relying on Qt's bundled TLS backend."""
+        import urllib.request
+        url = (
+            "https://api.open-meteo.com/v1/forecast?latitude=38.6191&longitude=27.4289"
+            "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+            "&timezone=Europe%2FIstanbul"
+        )
+        try:
+            request = urllib.request.Request(
+                url, headers={"User-Agent": "DijitalSaat/1.0"}
+            )
+            with urllib.request.urlopen(request, timeout=15) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            self.finished_data.emit(data)
+        except Exception as error:
+            self.finished_data.emit({"_error": str(error)})
 
 
 class ReminderPopup(QWidget):
@@ -277,7 +299,6 @@ class DigitalClock(QWidget):
         self.setWindowTitle("Dijital Duvar Saati")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
-            Qt.WindowType.WindowStaysOnTopHint |
             Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -313,8 +334,7 @@ class DigitalClock(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_clock)
         self.timer.start(500)
-        self.weather_manager = QNetworkAccessManager(self)
-        self.weather_manager.finished.connect(self.handle_weather_response)
+        self.weather_worker = None
         self.weather_timer = QTimer(self)
         self.weather_timer.timeout.connect(self.fetch_weather)
         self.weather_timer.start(10 * 60 * 1000)
@@ -346,22 +366,19 @@ class DigitalClock(QWidget):
         painter.end()
 
     def fetch_weather(self):
-        """Fetch current Şehzadeler, Manisa conditions from the free Open-Meteo API."""
-        url = QUrl(
-            "https://api.open-meteo.com/v1/forecast?latitude=38.6191&longitude=27.4289"
-            "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
-            "&timezone=Europe%2FIstanbul"
-        )
-        request = QNetworkRequest(url)
-        request.setTransferTimeout(12000)
-        self.weather_manager.get(request)
+        """Fetch current Şehzadeler, Manisa conditions in a background thread."""
+        if self.weather_worker is not None and self.weather_worker.isRunning():
+            return
+        self.weather_label.setText("Şehzadeler hava durumu güncelleniyor…")
+        self.weather_worker = WeatherWorker(self)
+        self.weather_worker.finished_data.connect(self.handle_weather_response)
+        self.weather_worker.start()
 
-    def handle_weather_response(self, reply):
+    def handle_weather_response(self, payload):
+        if not isinstance(payload, dict) or payload.get("_error"):
+            self.weather_label.setText("Şehzadeler hava durumu alınamadı")
+            return
         try:
-            if reply.error():
-                self.weather_label.setText("Şehzadeler hava durumu alınamadı")
-                return
-            payload = json.loads(bytes(reply.readAll()).decode("utf-8"))
             current = payload.get("current", {})
             temp = current.get("temperature_2m")
             humidity = current.get("relative_humidity_2m")
@@ -385,10 +402,8 @@ class DigitalClock(QWidget):
                         round(wind) if wind is not None else "—"
                     )
                 )
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, AttributeError):
             self.weather_label.setText("Şehzadeler hava durumu alınamadı")
-        finally:
-            reply.deleteLater()
 
     def persist(self):
         self.data["x"] = self.x()
