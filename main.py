@@ -10,7 +10,8 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout, QMenu, QDialog,
     QSlider, QPushButton, QTimeEdit, QDateEdit, QLineEdit,
-    QListWidget, QMessageBox, QCheckBox, QHBoxLayout, QFileDialog, QColorDialog
+    QListWidget, QMessageBox, QCheckBox, QHBoxLayout, QFileDialog, QColorDialog,
+    QScrollArea
 )
 
 if sys.platform == "win32":
@@ -310,7 +311,14 @@ class SettingsDialog(QDialog):
         self.owner = owner
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle("Saat ayarları")
-        layout = QVBoxLayout(self)
+        self.resize(520, 620)
+        outer_layout = QVBoxLayout(self)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        scroll.setWidget(content)
+        outer_layout.addWidget(scroll)
         layout.addWidget(QLabel("Saat boyutu"))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(70, 180)
@@ -376,7 +384,7 @@ class SettingsDialog(QDialog):
 
         save = QPushButton("Uygula")
         save.clicked.connect(self.apply)
-        layout.addWidget(save)
+        outer_layout.addWidget(save)
 
     def choose_background_color(self):
         color = QColorDialog.getColor(
@@ -446,6 +454,7 @@ class DigitalClock(QWidget):
         self.data.setdefault("last_morning_date", "")
         self.data.setdefault("last_evening_date", "")
         self.startup_greeting_pending = True
+        self.session_started_at = datetime.now()
         save_settings(self.data)
         self.reminder_windows = []
         self.fired = set()
@@ -638,7 +647,6 @@ class DigitalClock(QWidget):
             return
 
         today = now.strftime("%Y-%m-%d")
-        current = now.strftime("%H:%M")
         greetings = (
             ("morning", "morning_enabled", "morning_time", "last_morning_date", "Günaydın patron"),
             ("evening", "evening_enabled", "evening_time", "last_evening_date", "İyi akşamlar patron"),
@@ -647,10 +655,18 @@ class DigitalClock(QWidget):
             scheduled_time = self.data.get(
                 time_key, "08:00" if kind == "morning" else "20:00"
             )
-            # Speak only during the configured minute, never immediately on
-            # startup just because the configured time has already passed.
+            try:
+                scheduled_at = datetime.strptime(
+                    today + " " + scheduled_time, "%Y-%m-%d %H:%M"
+                )
+            except (TypeError, ValueError):
+                continue
+            # Do not replay a time that passed before the app was opened.
+            # If another greeting is still playing at the scheduled minute,
+            # speak as soon as the worker becomes free.
             if (self.data.get(enabled_key, True)
-                    and current == scheduled_time
+                    and scheduled_at >= self.session_started_at
+                    and now >= scheduled_at
                     and self.data.get(date_key) != today):
                 self.start_speech(message, kind)
                 return
