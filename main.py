@@ -1,0 +1,331 @@
+import sys
+import os
+import json
+import time
+import threading
+from datetime import datetime
+from PySide6.QtCore import Qt, QTimer, QTime, QDate
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QApplication, QWidget, QLabel, QVBoxLayout, QMenu, QDialog,
+    QSlider, QPushButton, QTimeEdit, QDateEdit, QLineEdit,
+    QListWidget, QMessageBox, QCheckBox, QHBoxLayout
+)
+
+if sys.platform == "win32":
+    import winreg
+
+APP_NAME = "DijitalSaat"
+APP_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
+SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def load_settings():
+    defaults = {"size": 1.0, "alarms": [], "x": None, "y": None, "startup": True}
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        defaults.update(saved)
+    except (OSError, ValueError, TypeError):
+        pass
+    return defaults
+
+
+def save_settings(data):
+    os.makedirs(APP_DIR, exist_ok=True)
+    temp = SETTINGS_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, SETTINGS_FILE)
+
+
+def set_startup(enabled):
+    if sys.platform != "win32":
+        return
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            if getattr(sys, "frozen", False):
+                command = '"{}"'.format(sys.executable)
+            else:
+                command = '"{}" "{}"'.format(sys.executable, os.path.abspath(__file__))
+            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, command)
+        else:
+            try:
+                winreg.DeleteValue(key, APP_NAME)
+            except FileNotFoundError:
+                pass
+
+
+def play_dingdong():
+    if sys.platform == "win32":
+        try:
+            import winsound
+            for _ in range(3):
+                winsound.Beep(880, 250)
+                time.sleep(0.12)
+                winsound.Beep(660, 420)
+                time.sleep(0.25)
+            return
+        except Exception:
+            pass
+    try:
+        from PySide6.QtWidgets import QApplication
+        QApplication.beep()
+    except Exception:
+        pass
+
+
+class ReminderPopup(QWidget):
+    def __init__(self, message):
+        super().__init__(None, Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
+        self.setWindowTitle("Hatırlatma")
+        self.setFixedSize(340, 220)
+        self.setStyleSheet(
+            "QWidget{background:#fff2bd;border:2px solid #d6b85d;border-radius:14px;}"
+            "QLabel{border:0;color:#45391f;}"
+            "QPushButton{background:#80672e;color:white;border:0;border-radius:7px;padding:9px;}"
+        )
+        layout = QVBoxLayout(self)
+        title = QLabel("✎  HATIRLATMA")
+        title.setFont(QFont("Segoe UI", 16, QFont.Weight.Bold))
+        body = QLabel(message or "Hatırlatma zamanı!")
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body.setFont(QFont("Segoe UI", 15, QFont.Weight.DemiBold))
+        close = QPushButton("Tamam")
+        close.clicked.connect(self.close)
+        layout.addWidget(title)
+        layout.addStretch()
+        layout.addWidget(body)
+        layout.addStretch()
+        layout.addWidget(close)
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.move(screen.right() - self.width() - 30, screen.bottom() - self.height() - 70)
+        self.show()
+        threading.Thread(target=play_dingdong, daemon=True).start()
+
+
+class AlarmDialog(QDialog):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.setWindowTitle("Alarm ve hatırlatmalar")
+        self.resize(520, 410)
+        layout = QVBoxLayout(self)
+        fields = QHBoxLayout()
+        self.date = QDateEdit(QDate.currentDate())
+        self.date.setCalendarPopup(True)
+        self.date.setDisplayFormat("dd.MM.yyyy")
+        self.clock = QTimeEdit(QTime.currentTime().addSecs(60))
+        self.clock.setDisplayFormat("HH:mm")
+        fields.addWidget(QLabel("Tarih"))
+        fields.addWidget(self.date)
+        fields.addWidget(QLabel("Saat"))
+        fields.addWidget(self.clock)
+        layout.addLayout(fields)
+        self.note = QLineEdit()
+        self.note.setPlaceholderText("Hatırlatma notu")
+        layout.addWidget(self.note)
+        self.daily = QCheckBox("Her gün tekrarla")
+        layout.addWidget(self.daily)
+        self.list = QListWidget()
+        layout.addWidget(self.list)
+        actions = QHBoxLayout()
+        add = QPushButton("Alarm ekle")
+        delete = QPushButton("Seçileni sil")
+        add.clicked.connect(self.add_alarm)
+        delete.clicked.connect(self.delete_alarm)
+        actions.addWidget(add)
+        actions.addWidget(delete)
+        layout.addLayout(actions)
+        done = QPushButton("Kapat")
+        done.clicked.connect(self.accept)
+        layout.addWidget(done)
+        self.refresh()
+
+    def refresh(self):
+        self.list.clear()
+        for alarm in self.owner.data["alarms"]:
+            date_text = "Her gün" if alarm.get("daily") else alarm.get("date", "")
+            self.list.addItem("{}  {}  —  {}".format(
+                date_text, alarm.get("time", ""), alarm.get("note", "")))
+
+    def add_alarm(self):
+        note = self.note.text().strip()
+        if not note:
+            QMessageBox.information(self, "Eksik bilgi", "Lütfen hatırlatma notunu yaz.")
+            return
+        self.owner.data["alarms"].append({
+            "date": self.date.date().toString("yyyy-MM-dd"),
+            "time": self.clock.time().toString("HH:mm"),
+            "note": note,
+            "daily": self.daily.isChecked(),
+            "enabled": True
+        })
+        self.owner.persist()
+        self.refresh()
+        self.note.clear()
+
+    def delete_alarm(self):
+        index = self.list.currentRow()
+        if index >= 0:
+            self.owner.data["alarms"].pop(index)
+            self.owner.persist()
+            self.refresh()
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.setWindowTitle("Saat ayarları")
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Saat boyutu"))
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(70, 180)
+        self.slider.setValue(int(owner.data.get("size", 1.0) * 100))
+        layout.addWidget(self.slider)
+        self.startup = QCheckBox("Windows açıldığında otomatik başlat")
+        self.startup.setChecked(owner.data.get("startup", True))
+        layout.addWidget(self.startup)
+        save = QPushButton("Uygula")
+        save.clicked.connect(self.apply)
+        layout.addWidget(save)
+
+    def apply(self):
+        self.owner.data["size"] = self.slider.value() / 100
+        self.owner.data["startup"] = self.startup.isChecked()
+        self.owner.resize_clock()
+        self.owner.persist()
+        try:
+            set_startup(self.startup.isChecked())
+        except OSError as error:
+            QMessageBox.warning(self, "Başlangıç ayarı", str(error))
+        self.accept()
+
+
+class DigitalClock(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.data = load_settings()
+        self.reminder_windows = []
+        self.drag_position = None
+        self.setWindowTitle("Dijital Duvar Saati")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint |
+            Qt.WindowType.WindowStaysOnTopHint |
+            Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.time_label = QLabel()
+        self.time_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.date_label = QLabel()
+        self.date_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.time_label.setStyleSheet("color:#ffffff;border:0;")
+        self.date_label.setStyleSheet("color:#dce8f5;border:0;")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 10, 18, 10)
+        layout.addWidget(self.time_label)
+        layout.addWidget(self.date_label)
+        self.resize_clock()
+        if self.data.get("x") is not None and self.data.get("y") is not None:
+            self.move(int(self.data["x"]), int(self.data["y"]))
+        else:
+            self.move_to_corner()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.update_clock)
+        self.timer.start(500)
+        self.update_clock()
+        self.show()
+
+    def move_to_corner(self):
+        area = QApplication.primaryScreen().availableGeometry()
+        self.move(area.right() - self.width() - 24, area.top() + 24)
+
+    def resize_clock(self):
+        scale = float(self.data.get("size", 1.0))
+        self.resize(int(310 * scale), int(112 * scale))
+        self.time_label.setFont(QFont("Segoe UI", max(20, int(47 * scale)), QFont.Weight.Light))
+        self.date_label.setFont(QFont("Segoe UI", max(10, int(14 * scale))))
+        self.setStyleSheet(
+            "DigitalClock{background:rgba(17,25,39,220);"
+            "border:1px solid rgba(255,255,255,65);border-radius:17px;}"
+        )
+
+    def persist(self):
+        self.data["x"] = self.x()
+        self.data["y"] = self.y()
+        save_settings(self.data)
+
+    def update_clock(self):
+        now = datetime.now()
+        self.time_label.setText(now.strftime("%H:%M:%S"))
+        weekdays = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
+        months = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+                  "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
+        self.date_label.setText("{}  •  {} {} {}".format(
+            weekdays[now.weekday()], now.day, months[now.month - 1], now.year))
+        self.check_alarms(now)
+
+    def check_alarms(self, now):
+        minute_key = now.strftime("%Y-%m-%d %H:%M")
+        for alarm in self.data.get("alarms", []):
+            if not alarm.get("enabled", True) or alarm.get("time") != now.strftime("%H:%M"):
+                continue
+            if alarm.get("daily") or alarm.get("date") == now.strftime("%Y-%m-%d"):
+                key = "{}|{}".format(minute_key, id(alarm))
+                if key not in self.fired:
+                    self.fired.add(key)
+                    popup = ReminderPopup(alarm.get("note", "Hatırlatma zamanı!"))
+                    self.reminder_windows.append(popup)
+                    popup.destroyed.connect(lambda: self.reminder_windows.clear())
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        alarms = menu.addAction("Alarm / Hatırlatma")
+        settings = menu.addAction("Ayarlar")
+        menu.addSeparator()
+        corner = menu.addAction("Sağ üst köşeye taşı")
+        exit_action = menu.addAction("Kapat")
+        chosen = menu.exec(event.globalPos())
+        if chosen == alarms:
+            AlarmDialog(self).exec()
+        elif chosen == settings:
+            SettingsDialog(self).exec()
+        elif chosen == corner:
+            self.move_to_corner()
+            self.persist()
+        elif chosen == exit_action:
+            self.persist()
+            QApplication.quit()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag_position = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.drag_position is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self.drag_position)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.drag_position = None
+        self.persist()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Dijital Duvar Saati")
+    clock = DigitalClock()
+    if sys.platform == "win32" and clock.data.get("startup", True):
+        try:
+            set_startup(True)
+        except OSError:
+            pass
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
