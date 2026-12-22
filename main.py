@@ -346,9 +346,9 @@ class DigitalClock(QWidget):
         painter.end()
 
     def fetch_weather(self):
-        """Fetch current Istanbul conditions from the free Open-Meteo API."""
+        """Fetch current Şehzadeler, Manisa conditions from the free Open-Meteo API."""
         url = QUrl(
-            "https://api.open-meteo.com/v1/forecast?latitude=41.0082&longitude=28.9784"
+            "https://api.open-meteo.com/v1/forecast?latitude=38.6191&longitude=27.4289"
             "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
             "&timezone=Europe%2FIstanbul"
         )
@@ -359,7 +359,7 @@ class DigitalClock(QWidget):
     def handle_weather_response(self, reply):
         try:
             if reply.error():
-                self.weather_label.setText("İstanbul hava durumu alınamadı")
+                self.weather_label.setText("Şehzadeler hava durumu alınamadı")
                 return
             payload = json.loads(bytes(reply.readAll()).decode("utf-8"))
             current = payload.get("current", {})
@@ -376,17 +376,17 @@ class DigitalClock(QWidget):
                 95: "Gök gürültülü", 96: "Dolu ihtimali", 99: "Kuvvetli fırtına"
             }
             if temp is None:
-                self.weather_label.setText("İstanbul hava durumu alınamadı")
+                self.weather_label.setText("Şehzadeler hava durumu alınamadı")
             else:
                 description = descriptions.get(code, "Hava durumu")
                 self.weather_label.setText(
-                    "İstanbul  {}°C  •  {}  •  Nem %{}  •  Rüzgâr {} km/sa".format(
+                    "Şehzadeler  {}°C  •  {}  •  Nem %{}  •  Rüzgâr {} km/sa".format(
                         round(temp), description, humidity if humidity is not None else "—",
                         round(wind) if wind is not None else "—"
                     )
                 )
         except (ValueError, TypeError, KeyError):
-            self.weather_label.setText("İstanbul hava durumu alınamadı")
+            self.weather_label.setText("Şehzadeler hava durumu alınamadı")
         finally:
             reply.deleteLater()
 
