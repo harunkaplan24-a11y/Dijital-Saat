@@ -4,8 +4,9 @@ import json
 import time
 import threading
 from datetime import datetime
-from PySide6.QtCore import Qt, QTimer, QTime, QDate
+from PySide6.QtCore import Qt, QTimer, QTime, QDate, QUrl
 from PySide6.QtGui import QFont, QShortcut, QKeySequence, QPainter, QColor, QPen, QBrush
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout, QMenu, QDialog,
     QSlider, QPushButton, QTimeEdit, QDateEdit, QLineEdit,
@@ -67,14 +68,20 @@ def speak_turkish(message):
     try:
         import pyttsx3
         engine = pyttsx3.init("sapi5" if sys.platform == "win32" else None)
-        engine.setProperty("rate", 155)
+        # Speak more slowly for clearer Turkish; prefer the installed male Turkish voice.
+        engine.setProperty("rate", 132)
         engine.setProperty("volume", 1.0)
-        for voice in engine.getProperty("voices"):
+        voices = engine.getProperty("voices")
+        turkish = []
+        for voice in voices:
             identity = (str(voice.id) + " " + str(voice.name) + " " +
                         " ".join(str(x) for x in getattr(voice, "languages", []))).lower()
             if any(tag in identity for tag in ("turkish", "tr-tr", "tolga", "tr_tr")):
-                engine.setProperty("voice", voice.id)
-                break
+                turkish.append(voice)
+        if turkish:
+            male = next((v for v in turkish if any(tag in (str(v.id) + " " + str(v.name)).lower()
+                         for tag in ("tolga", "male", "erkek"))), turkish[0])
+            engine.setProperty("voice", male.id)
         engine.say(message)
         engine.runAndWait()
         engine.stop()
@@ -86,11 +93,10 @@ def play_dingdong():
     if sys.platform == "win32":
         try:
             import winsound
-            for _ in range(3):
-                winsound.Beep(880, 250)
-                time.sleep(0.12)
-                winsound.Beep(660, 420)
-                time.sleep(0.25)
+            # Two descending notes for a clear doorbell-style ding-dong.
+            winsound.Beep(784, 420)
+            time.sleep(0.16)
+            winsound.Beep(587, 650)
             return
         except Exception:
             pass
@@ -135,6 +141,7 @@ class AlarmDialog(QDialog):
     def __init__(self, owner):
         super().__init__(owner)
         self.owner = owner
+        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle("Alarm ve hatırlatmalar")
         self.resize(520, 410)
         layout = QVBoxLayout(self)
@@ -204,6 +211,7 @@ class SettingsDialog(QDialog):
     def __init__(self, owner):
         super().__init__(owner)
         self.owner = owner
+        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle("Saat ayarları")
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Saat boyutu"))
@@ -283,12 +291,17 @@ class DigitalClock(QWidget):
         self.date_label = QLabel()
         self.date_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.date_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.weather_label = QLabel("Hava durumu yükleniyor…")
+        self.weather_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.weather_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.time_label.setStyleSheet("color:#ffffff;border:0;")
         self.date_label.setStyleSheet("color:#dce8f5;border:0;")
+        self.weather_label.setStyleSheet("color:#c7e8ff;border:0;")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 10, 18, 10)
         layout.addWidget(self.time_label)
         layout.addWidget(self.date_label)
+        layout.addWidget(self.weather_label)
         self.resize_clock()
         self.quit_shortcut = QShortcut(QKeySequence("Ctrl+Alt+Q"), self)
         self.quit_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
@@ -300,7 +313,13 @@ class DigitalClock(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_clock)
         self.timer.start(500)
+        self.weather_manager = QNetworkAccessManager(self)
+        self.weather_manager.finished.connect(self.handle_weather_response)
+        self.weather_timer = QTimer(self)
+        self.weather_timer.timeout.connect(self.fetch_weather)
+        self.weather_timer.start(10 * 60 * 1000)
         self.update_clock()
+        self.fetch_weather()
         self.show()
 
     def move_to_corner(self):
@@ -312,6 +331,7 @@ class DigitalClock(QWidget):
         self.resize(int(310 * scale), int(112 * scale))
         self.time_label.setFont(QFont("Segoe UI", max(20, int(47 * scale)), QFont.Weight.Light))
         self.date_label.setFont(QFont("Segoe UI", max(10, int(14 * scale))))
+        self.weather_label.setFont(QFont("Segoe UI", max(9, int(12 * scale))))
         # The frame is styled on the named top-level window in __init__.
         # Keep this method limited to sizing so resizing cannot erase the frame.
 
@@ -324,6 +344,51 @@ class DigitalClock(QWidget):
         painter.setBrush(QBrush(QColor(17, 25, 39, 185)))
         painter.drawRoundedRect(panel, 16, 16)
         painter.end()
+
+    def fetch_weather(self):
+        """Fetch current Istanbul conditions from the free Open-Meteo API."""
+        url = QUrl(
+            "https://api.open-meteo.com/v1/forecast?latitude=41.0082&longitude=28.9784"
+            "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+            "&timezone=Europe%2FIstanbul"
+        )
+        request = QNetworkRequest(url)
+        request.setTransferTimeout(12000)
+        self.weather_manager.get(request)
+
+    def handle_weather_response(self, reply):
+        try:
+            if reply.error():
+                self.weather_label.setText("İstanbul hava durumu alınamadı")
+                return
+            payload = json.loads(bytes(reply.readAll()).decode("utf-8"))
+            current = payload.get("current", {})
+            temp = current.get("temperature_2m")
+            humidity = current.get("relative_humidity_2m")
+            wind = current.get("wind_speed_10m")
+            code = current.get("weather_code")
+            descriptions = {
+                0: "Açık", 1: "Az bulutlu", 2: "Parçalı bulutlu", 3: "Kapalı",
+                45: "Sisli", 48: "Sisli", 51: "Çisenti", 53: "Çisenti",
+                55: "Yoğun çisenti", 61: "Hafif yağmur", 63: "Yağmurlu",
+                65: "Kuvvetli yağmur", 71: "Hafif kar", 73: "Kar yağışlı",
+                75: "Yoğun kar", 80: "Sağanak", 81: "Sağanak", 82: "Kuvvetli sağanak",
+                95: "Gök gürültülü", 96: "Dolu ihtimali", 99: "Kuvvetli fırtına"
+            }
+            if temp is None:
+                self.weather_label.setText("İstanbul hava durumu alınamadı")
+            else:
+                description = descriptions.get(code, "Hava durumu")
+                self.weather_label.setText(
+                    "İstanbul  {}°C  •  {}  •  Nem %{}  •  Rüzgâr {} km/sa".format(
+                        round(temp), description, humidity if humidity is not None else "—",
+                        round(wind) if wind is not None else "—"
+                    )
+                )
+        except (ValueError, TypeError, KeyError):
+            self.weather_label.setText("İstanbul hava durumu alınamadı")
+        finally:
+            reply.deleteLater()
 
     def persist(self):
         self.data["x"] = self.x()
