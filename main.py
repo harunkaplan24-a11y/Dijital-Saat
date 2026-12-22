@@ -353,29 +353,40 @@ class DigitalClock(QWidget):
                     self.reminder_windows.append(popup)
                     popup.destroyed.connect(lambda: self.reminder_windows.clear())
 
-    def contextMenuEvent(self, event):
+    def show_clock_menu(self, global_position):
         menu = QMenu(self)
-        alarms = menu.addAction("Alarm / Hatırlatma")
-        settings = menu.addAction("Ayarlar")
+        settings = menu.addAction("⚙  Ayarlar")
+        alarms = menu.addAction("◷  Alarm / Hatırlatma")
         menu.addSeparator()
         corner = menu.addAction("Sağ üst köşeye taşı")
-        exit_action = menu.addAction("Kapat")
-        chosen = menu.exec(event.globalPos())
-        if chosen == alarms:
-            AlarmDialog(self).exec()
-        elif chosen == settings:
+        exit_action = menu.addAction("✕  Kapat")
+        chosen = menu.exec(global_position)
+
+        if chosen == settings:
             SettingsDialog(self).exec()
+        elif chosen == alarms:
+            AlarmDialog(self).exec()
         elif chosen == corner:
             self.move_to_corner()
             self.persist()
         elif chosen == exit_action:
             self.persist()
+            self.timer.stop()
             QApplication.quit()
 
+    def contextMenuEvent(self, event):
+        self.show_clock_menu(event.globalPos())
+        event.accept()
+
     def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.RightButton:
+            self.show_clock_menu(event.globalPosition().toPoint())
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self.drag_position = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
+            return
 
     def mouseMoveEvent(self, event):
         if self.drag_position is not None and event.buttons() & Qt.MouseButton.LeftButton:
@@ -385,6 +396,19 @@ class DigitalClock(QWidget):
     def mouseReleaseEvent(self, event):
         self.drag_position = None
         self.persist()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.persist()
+            self.timer.stop()
+            QApplication.quit()
+        else:
+            super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        self.persist()
+        event.accept()
 
 
 def main():
