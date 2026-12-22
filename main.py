@@ -5,7 +5,7 @@ import time
 import threading
 from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QTime, QDate
-from PySide6.QtGui import QFont, QShortcut, QKeySequence
+from PySide6.QtGui import QFont, QShortcut, QKeySequence, QPainter, QColor, QPen, QBrush
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout, QMenu, QDialog,
     QSlider, QPushButton, QTimeEdit, QDateEdit, QLineEdit,
@@ -255,10 +255,7 @@ class SettingsDialog(QDialog):
         except OSError as error:
             QMessageBox.warning(self, "Başlangıç ayarı", str(error))
 
-        # Applying settings must never close or hide the desktop clock.
-        self.owner.show()
-        self.owner.raise_()
-        self.owner.activateWindow()
+        # Close only the settings window; keep the desktop clock running.
         self.accept()
 
 
@@ -275,15 +272,9 @@ class DigitalClock(QWidget):
             Qt.WindowType.WindowStaysOnTopHint |
             Qt.WindowType.Tool
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setObjectName("clockWindow")
-        self.setStyleSheet(
-            "#clockWindow {"
-            "background-color: rgba(17,25,39,190);"
-            "border: 2px solid rgba(255,255,255,230);"
-            "border-radius: 16px;"
-            "}"
-        )
         self.settings_dialog = None
         self.alarm_dialog = None
         self.time_label = QLabel()
@@ -323,6 +314,16 @@ class DigitalClock(QWidget):
         self.date_label.setFont(QFont("Segoe UI", max(10, int(14 * scale))))
         # The frame is styled on the named top-level window in __init__.
         # Keep this method limited to sizing so resizing cannot erase the frame.
+
+    def paintEvent(self, event):
+        # Draw the translucent panel and its border directly, independent of QSS.
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        panel = self.rect().adjusted(2, 2, -2, -2)
+        painter.setPen(QPen(QColor(255, 255, 255, 245), 3))
+        painter.setBrush(QBrush(QColor(17, 25, 39, 185)))
+        painter.drawRoundedRect(panel, 16, 16)
+        painter.end()
 
     def persist(self):
         self.data["x"] = self.x()
@@ -459,6 +460,8 @@ class DigitalClock(QWidget):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Dijital Duvar Saati")
+    # Closing a settings/alarm dialog must never quit the desktop clock.
+    app.setQuitOnLastWindowClosed(False)
     clock = DigitalClock()
     if sys.platform == "win32" and clock.data.get("startup", True):
         try:
