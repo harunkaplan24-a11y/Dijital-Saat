@@ -22,7 +22,12 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
 def load_settings():
-    defaults = {"size": 1.0, "alarms": [], "x": None, "y": None, "startup": True}
+    defaults = {
+        "size": 1.0, "alarms": [], "x": None, "y": None, "startup": True,
+        "morning_enabled": True, "morning_time": "08:00",
+        "evening_enabled": True, "evening_time": "17:55",
+        "last_morning_date": "", "last_evening_date": ""
+    }
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
@@ -55,6 +60,26 @@ def set_startup(enabled):
                 winreg.DeleteValue(key, APP_NAME)
             except FileNotFoundError:
                 pass
+
+
+def speak_turkish(message):
+    """Speak a Turkish greeting using the speech voice installed in Windows."""
+    try:
+        import pyttsx3
+        engine = pyttsx3.init("sapi5" if sys.platform == "win32" else None)
+        engine.setProperty("rate", 155)
+        engine.setProperty("volume", 1.0)
+        for voice in engine.getProperty("voices"):
+            identity = (str(voice.id) + " " + str(voice.name) + " " +
+                        " ".join(str(x) for x in getattr(voice, "languages", []))).lower()
+            if any(tag in identity for tag in ("turkish", "tr-tr", "tolga", "tr_tr")):
+                engine.setProperty("voice", voice.id)
+                break
+        engine.say(message)
+        engine.runAndWait()
+        engine.stop()
+    except Exception:
+        pass
 
 
 def play_dingdong():
@@ -189,6 +214,29 @@ class SettingsDialog(QDialog):
         self.startup = QCheckBox("Windows açıldığında otomatik başlat")
         self.startup.setChecked(owner.data.get("startup", True))
         layout.addWidget(self.startup)
+
+        layout.addWidget(QLabel("Sabah selamlaması"))
+        self.morning_enabled = QCheckBox("Bilgisayar sabah açıldığında 'Günaydın patron' desin")
+        self.morning_enabled.setChecked(owner.data.get("morning_enabled", True))
+        layout.addWidget(self.morning_enabled)
+        self.morning_time = QTimeEdit(QTime.fromString(owner.data.get("morning_time", "08:00"), "HH:mm"))
+        self.morning_time.setDisplayFormat("HH:mm")
+        morning_row = QHBoxLayout()
+        morning_row.addWidget(QLabel("Sabah saati"))
+        morning_row.addWidget(self.morning_time)
+        layout.addLayout(morning_row)
+
+        layout.addWidget(QLabel("Akşam selamlaması"))
+        self.evening_enabled = QCheckBox("Saatinde 'İyi akşamlar patron' desin")
+        self.evening_enabled.setChecked(owner.data.get("evening_enabled", True))
+        layout.addWidget(self.evening_enabled)
+        self.evening_time = QTimeEdit(QTime.fromString(owner.data.get("evening_time", "17:55"), "HH:mm"))
+        self.evening_time.setDisplayFormat("HH:mm")
+        evening_row = QHBoxLayout()
+        evening_row.addWidget(QLabel("Akşam saati"))
+        evening_row.addWidget(self.evening_time)
+        layout.addLayout(evening_row)
+
         save = QPushButton("Uygula")
         save.clicked.connect(self.apply)
         layout.addWidget(save)
@@ -196,6 +244,10 @@ class SettingsDialog(QDialog):
     def apply(self):
         self.owner.data["size"] = self.slider.value() / 100
         self.owner.data["startup"] = self.startup.isChecked()
+        self.owner.data["morning_enabled"] = self.morning_enabled.isChecked()
+        self.owner.data["morning_time"] = self.morning_time.time().toString("HH:mm")
+        self.owner.data["evening_enabled"] = self.evening_enabled.isChecked()
+        self.owner.data["evening_time"] = self.evening_time.time().toString("HH:mm")
         self.owner.resize_clock()
         self.owner.persist()
         try:
@@ -267,6 +319,25 @@ class DigitalClock(QWidget):
         self.date_label.setText("{}  •  {} {} {}".format(
             weekdays[now.weekday()], now.day, months[now.month - 1], now.year))
         self.check_alarms(now)
+        self.check_greetings(now)
+
+    def check_greetings(self, now):
+        today = now.strftime("%Y-%m-%d")
+        current = now.strftime("%H:%M")
+        # On startup after the morning time, greet immediately; never greet after noon.
+        if self.data.get("morning_enabled", True):
+            morning_time = self.data.get("morning_time", "08:00")
+            if current >= morning_time and now.hour < 12 and self.data.get("last_morning_date") != today:
+                self.data["last_morning_date"] = today
+                self.persist()
+                threading.Thread(target=speak_turkish, args=("Günaydın patron",), daemon=True).start()
+
+        if self.data.get("evening_enabled", True):
+            evening_time = self.data.get("evening_time", "17:55")
+            if current >= evening_time and self.data.get("last_evening_date") != today:
+                self.data["last_evening_date"] = today
+                self.persist()
+                threading.Thread(target=speak_turkish, args=("İyi akşamlar patron",), daemon=True).start()
 
     def check_alarms(self, now):
         minute_key = now.strftime("%Y-%m-%d %H:%M")
